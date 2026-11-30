@@ -1,0 +1,36 @@
+# Cross-session ROI tracking (tracking/README.md)
+
+data_root: /oscar/home/rtripp/data/rtripp/OLL_DATA_S2026_Processed/Segmentation_caImAn_002
+output_root: /oscar/home/rtripp/data/rtripp/OLL_DATA_S2026_Processed/CellTracking_002
+# Which label file to use for every plane (relative to the repo root)
+label_table: classifier/label_sources/classifier-for-analysis-v01.csv
+# xgboost-context stage-1 registration: pairs/<pidA>__<pidB>.npz (A -> B pull map), ref/<pid>.npz, pairs.csv
+registration_root: /oscar/home/rtripp/data/rtripp/caiman_classifier_model/registration/v2
+
+um_per_pixel: 0.937          # as the July ROICaT run (tracking_params.json)
+mask_threshold: 0.2          # fraction of footprint peak, same as classifier features and stat.npy
+
+roicat:
+  # oll_roicat.py writes <raw_root>/<run>/<mouse>/plane<n>/; import_roicat.py converts it to
+  # <output_root>/<mouse>/<plane>/roicat-<run>/
+  raw_root: /oscar/home/rtripp/data/rtripp/OLL_DATA_S2026_Processed/CellTracking_002/_roicat_raw
+  run: v01
+  seed: 0
+
+baseline:
+  version: v01
+  candidate_radius_px: 10    # B ROIs whose centroid is within this of A's transformed centroid
+  min_iou: 0.3               # Hungarian match gates (tune later against manual labels)
+  max_dist_px: 6
+  neighbors_k: 8             # neighbour-displacement residual: k nearest matched pairs
+  null_offset_px: 40         # chance matches: A shifted by this in 4 directions (as centroid_qc)
+  rescue_min_iou: 0.5        # unmatched accepted A cell overlapping a non-accepted B ROI
+  link_require_pass: true    # only registration pairs that passed Gate 1 are linked into tracks
+
+audit:
+  max_gap_survival: 10       # survival curve out to this many sessions
+  edge_max_gap: 3            # method agreement / geometry on edges up to this session gap
+  n_filmstrip_random: 20
+  n_filmstrip_worst: 20
+  crop_px: 40
+  seed: 0
