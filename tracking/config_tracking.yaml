@@ -18,9 +18,9 @@ roicat:
   seed: 0
 
 baseline:
-  version: v02               # v02: same gates as v01 + IoU-threshold sweep of matches vs chance
+  version: v03               # v02: v01 + IoU sweep; v03: min_iou 0.5 (RB06 sweep: chance ~11% vs ~21% at 0.3)
   candidate_radius_px: 10    # B ROIs whose centroid is within this of A's transformed centroid
-  min_iou: 0.3               # Hungarian match gates (tune later against manual labels)
+  min_iou: 0.5               # Hungarian match gates (tune later against manual labels)
   max_dist_px: 6
   neighbors_k: 8             # neighbour-displacement residual: k nearest matched pairs
   null_offset_px: 40         # chance matches: A shifted by this in 4 directions (as centroid_qc)
