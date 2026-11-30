@@ -38,8 +38,24 @@ def _torch():
     dev = torch.cuda.get_device_name(0) if cuda else "none"
     if not cuda:
         raise RuntimeError(f"torch {torch.__version__}: CUDA not available")
-    x = torch.ones(1000, device="cuda")
-    return f"torch {torch.__version__}, CUDA {torch.version.cuda}, {dev}, test sum {float(x.sum())}"
+    import time
+    # Real work on the GPU: the same matrix products timed on GPU and CPU
+    a = torch.randn(4096, 4096, device="cuda")
+    torch.cuda.synchronize()
+    t0 = time.time()
+    for _ in range(20):
+        b = a @ a
+    torch.cuda.synchronize()
+    gpu_s = (time.time() - t0) / 20
+    c = a.cpu()
+    t0 = time.time()
+    _ = c @ c
+    cpu_s = time.time() - t0
+    mem = torch.cuda.max_memory_allocated() / 2 ** 20
+    del b
+    return (f"torch {torch.__version__}, CUDA {torch.version.cuda}, {dev}; 4096^2 matmul GPU {1e3 * gpu_s:.1f} ms "
+            f"({2 * 4096 ** 3 / gpu_s / 1e12:.1f} TFLOP/s) vs CPU {1e3 * cpu_s:.0f} ms -> {cpu_s / gpu_s:.0f}x; "
+            f"peak GPU memory {mem:.0f} MiB")
 
 
 def _weights():
