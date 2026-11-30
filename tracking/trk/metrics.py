@@ -61,11 +61,15 @@ def session_matrix(tracks_acc, sessions):
 
 def ref_jitter(tracks_acc, sessions, registration, um_per_pixel):
     """Spread of each multi-session track's centroids in the reference space
-    (mean distance to the track's mean position), in um."""
-    by_pid = {s.pid: s for s in sessions}
-    ref = {}
+    (mean distance to the track's mean position), in um. Only trustworthy when
+    every member's session registered to the reference (ref_ok column); the
+    single reference fails for sessions far from it in time."""
+    ref, ok = {}, {}
+    ref_pass = (dict(zip(registration.ref["pid"], registration.ref["pass"].astype(str).str.lower() == "true"))
+                if getattr(registration, "ref", None) is not None else {})
     for s in sessions:
         ref[s.pid] = fp.ref_centroids(s, registration.to_ref(s.pid))
+        ok[s.pid] = bool(ref_pass.get(s.pid, True))
     rows = []
     for t, g in tracks_acc.groupby("track_id"):
         if len(g) < 2:
@@ -75,8 +79,22 @@ def ref_jitter(tracks_acc, sessions, registration, um_per_pixel):
             continue
         jit = np.hypot(*(pts - pts.mean(axis=0)).T).mean() * um_per_pixel
         rows.append(dict(track_id=int(t), n_sessions=len(g), jitter_um=float(jit),
+                         ref_ok=all(ok[p] for p in g["pid"]),
                          ref_y=float(pts[:, 0].mean()), ref_x=float(pts[:, 1].mean())))
     return pd.DataFrame(rows)
+
+
+def pair_spread(geo, tracks_acc, um_per_pixel):
+    """Per track, from its linked pairs (gap <= edge_max_gap) measured with the
+    pairwise transforms: median and max centroid distance after registration
+    (um) and the smallest IoU. Independent of the single-reference registration."""
+    n = tracks_acc.groupby("track_id")["session"].nunique().rename("n_sessions")
+    if geo is None or not len(geo):
+        return pd.DataFrame(columns=["track_id", "n_sessions", "edge_dist_med_um", "edge_dist_max_um", "edge_iou_min"])
+    g = geo.groupby("track_id").agg(edge_dist_med_um=("geo_dist_px", "median"), edge_dist_max_um=("geo_dist_px", "max"),
+                                    edge_iou_min=("geo_iou", "min"), n_edges=("geo_iou", "size"))
+    g[["edge_dist_med_um", "edge_dist_max_um"]] *= um_per_pixel
+    return g.join(n).reset_index()
 
 
 # ── Edge-level ───────────────────────────────────────────────────────────────

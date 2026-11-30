@@ -88,13 +88,14 @@ def overview(data, title, path_stem):
 
     a = ax[4]
     for n in names:
-        j = data[n].get("jitter")
+        j = data[n].get("spread")
         if j is None or not len(j):
             continue
-        a.hist(j["jitter_um"].clip(upper=10), bins=np.linspace(0, 10, 41), weights=np.full(len(j), 1.0 / len(j)),
-               histtype="step", color=col[n], lw=2, label=f"{n} (median {j['jitter_um'].median():.1f} um)")
-    a.set(title="Track centroid spread in reference space", xlabel="mean distance to track centre (um)",
-          ylabel="fraction of tracks (last bin = 10+)")
+        a.hist(j["edge_dist_max_um"].clip(upper=10), bins=np.linspace(0, 10, 41),
+               weights=np.full(len(j), 1.0 / len(j)), histtype="step", color=col[n], lw=2,
+               label=f"{n} (median {j['edge_dist_max_um'].median():.1f} um)")
+    a.set(title="Largest link distance per track (pairwise registration)",
+          xlabel="max centroid distance between linked ROIs (um)", ylabel="fraction of tracks (last bin = 10+)")
     a.legend(frameon=False)
 
     a = ax[5]
@@ -134,6 +135,30 @@ def session_matrices(mats, title, path_stem):
 
 
 # ── Image crops in reference space ───────────────────────────────────────────
+
+class NativeImages:
+    """Each session's own enhanced mean image and ROI outlines, no warping:
+    crops are centred on each ROI in its own session, so a crop strip never
+    depends on a registration that may have failed."""
+
+    def __init__(self, sessions, sigma=12):
+        self.by_pid = {s.pid: s for s in sessions}
+        self.sigma = sigma
+        self._img = {}
+
+    def image(self, pid):
+        if pid not in self._img:
+            s = self.by_pid[pid]
+            self._img[pid] = None if s.mean_img is None else reg.enhance(s.mean_img, self.sigma)
+        return self._img[pid]
+
+    def roi_points(self, pid, roi):
+        r, c, _ = self.by_pid[pid].pix[roi]
+        return np.stack([r, c], axis=1).astype(float)
+
+    def centre(self, pid, roi):
+        return self.by_pid[pid].cent[roi]
+
 
 class RefImages:
     """Enhanced mean images warped to the registration reference, and ROI
@@ -199,7 +224,8 @@ def _panel(a, ref, pid, roi, centre, half, color, label):
 
 
 def filmstrip(rows, ref, half, title, path_stem, max_cols=12, color="#eda100"):
-    """rows: list of (row label, [(pid, roi, session label)], centre (y, x) in ref space)."""
+    """rows: list of (row label, [(pid, roi, session label)], centre). centre None:
+    each crop centred on its own ROI (NativeImages); else a shared (y, x)."""
     if not rows:
         return
     ncol = min(max(len(m) for _, m, _ in rows), max_cols)
@@ -213,7 +239,8 @@ def filmstrip(rows, ref, half, title, path_stem, max_cols=12, color="#eda100"):
                 a.axis("off")
                 continue
             pid, roi, slab = members[j]
-            _panel(a, ref, pid, roi, centre, half, color, slab)
+            c = ref.centre(pid, roi) if centre is None else centre
+            _panel(a, ref, pid, roi, c, half, color, slab)
         ax[i, 0].set_ylabel(lab, fontsize=7, rotation=0, ha="right", va="center", color=INK)
     fig.suptitle(title, color=INK)
     fig.tight_layout()
@@ -230,8 +257,9 @@ def disagreement_gallery(items, ref, half, title, path_stem, colors):
     for k, it in enumerate(items):
         i, j = divmod(k, 2)
         c = colors.get(it["only_in"], INK)
-        _panel(ax[i, 2 * j], ref, it["pid_a"], it["roi_a"], it["centre"], half, c, it["label_a"])
-        _panel(ax[i, 2 * j + 1], ref, it["pid_b"], it["roi_b"], it["centre"], half, c, it["label_b"])
+        _panel(ax[i, 2 * j], ref, it["pid_a"], it["roi_a"], it.get("centre_a", it.get("centre")), half, c, it["label_a"])
+        _panel(ax[i, 2 * j + 1], ref, it["pid_b"], it["roi_b"], it.get("centre_b", it.get("centre")), half, c,
+               it["label_b"])
         ax[i, 2 * j].set_ylabel(f"only {it['only_in']}", fontsize=7, color=INK)
     for k in range(len(items), nrow * 2):
         i, j = divmod(k, 2)

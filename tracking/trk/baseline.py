@@ -23,6 +23,7 @@ from . import footprints as fp
 from . import tracks as trk
 
 BIG = 1e6
+SWEEP_IOU = (0.3, 0.4, 0.5, 0.6, 0.7)   # match / chance counts reported at these IoU cut-offs
 NULL_DIRS = np.array([[1, 0], [-1, 0], [0, 1], [0, -1]], float)
 
 
@@ -98,14 +99,20 @@ def candidate_table(sa, sb, m, bcfg):
         matched=[(a, b) in matched for a, b in zip(ci, cj)]))
 
 
-def null_matches(sa, sb, transform, bcfg):
+def null_matches(sa, sb, transform, bcfg, return_iou=False):
     """Mean number of gated Hungarian matches with A offset by null_offset_px
-    in 4 directions: matches expected from chance alone."""
-    n = []
+    in 4 directions: matches expected from chance alone. With return_iou, also
+    the IoU of every chance match (all 4 offsets; weight each by 1/4)."""
+    n, ious = [], []
     for d in NULL_DIRS:
         m = match_pair(sa, sb, transform, bcfg, offset=d * bcfg["null_offset_px"])
         n.append(len(m["mi"]))
-    return float(np.mean(n))
+        if len(m["mi"]):
+            ious.append(m["iou"][m["mi"], m["mj"]])
+    mean = float(np.mean(n))
+    if return_iou:
+        return mean, (np.concatenate(ious) if ious else np.zeros(0))
+    return mean
 
 
 def rescue(src, dst, rois_src, mapper, bcfg):
@@ -136,7 +143,13 @@ def run(sessions, registration, bcfg, log=print):
         m = match_pair(a, b, t, bcfg)
         cand = candidate_table(a, b, m, bcfg)
         n_match = len(m["mi"])
-        n_null = null_matches(a, b, t, bcfg)
+        n_null, null_iou = null_matches(a, b, t, bcfg, return_iou=True)
+        real_iou = m["iou"][m["mi"], m["mj"]] if n_match else np.zeros(0)
+        sweep = {}
+        for thr in SWEEP_IOU:
+            k = f"{int(round(100 * thr)):02d}"
+            sweep[f"n_matched_iou{k}"] = int((real_iou >= thr).sum())
+            sweep[f"n_null_iou{k}"] = float((null_iou >= thr).sum() / len(NULL_DIRS))
         un_a = np.setdiff1d(m["ra"], m["ra"][m["mi"]]) if n_match else m["ra"]
         un_b = np.setdiff1d(m["rb"], m["rb"][m["mj"]]) if n_match else m["rb"]
         resc = pd.concat([rescue(a, b, un_a, t.pull, bcfg), rescue(b, a, un_b, t.push, bcfg)], ignore_index=True)
@@ -152,7 +165,7 @@ def run(sessions, registration, bcfg, log=print):
                               reg_match_excess=r.get("match_excess_final"), n_acc_a=len(m["ra"]),
                               n_acc_b=len(m["rb"]), n_matched=n_match, n_null=n_null,
                               fdr_est=n_null / n_match if n_match else np.nan,
-                              frac_a_matched=n_match / max(len(m["ra"]), 1), n_rescue=len(resc)))
+                              frac_a_matched=n_match / max(len(m["ra"]), 1), n_rescue=len(resc), **sweep))
         log(f"  {a.session} -> {b.session} gap {gap}: {n_match} matched of {len(m['ra'])}/{len(m['rb'])} "
             f"accepted, chance {n_null:.1f}, rescue {len(resc)}{'' if r['pass'] else '  (registration FAIL)'}")
     cand = pd.concat(cand_all, ignore_index=True) if cand_all else pd.DataFrame()

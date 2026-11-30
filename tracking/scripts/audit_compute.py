@@ -8,7 +8,11 @@ on accepted cells; ROICaT tracks are restricted to their accepted ROIs.
   lengths_<m>.csv            tracks by number of sessions
   survival_<m>.csv           fraction of session-i cells found in session i + delta
   session_matrix_<m>.csv     fraction of session-i cells whose track reaches session j
-  jitter_<m>.csv             spread of each track's centroids in reference space (um)
+  spread_<m>.csv             per track, from its linked pairs (pairwise transforms):
+                             median / max centroid distance (um), smallest IoU
+  jitter_<m>.csv             spread of each track's centroids in reference space (um);
+                             only tracks with ref_ok are trustworthy (single reference
+                             registration fails for sessions far from it)
   edge_geometry_<m>.csv      IoU / distance after registration of every edge within
                              edge_max_gap sessions, vs the best non-member overlap
   transitivity_<m>.csv       baseline only: a->b->c against the direct a->c match
@@ -93,11 +97,17 @@ def main():
 
         jit = metrics.ref_jitter(ta, sessions, registration, cfg["um_per_pixel"])
         io.write_csv_new(jit, os.path.join(out, f"jitter_{name}.csv"))
-        ms["jitter_um"] = describe(jit["jitter_um"]) if len(jit) else {}
+        ms["jitter_um_ref_ok"] = describe(jit.loc[jit["ref_ok"], "jitter_um"]) if len(jit) else {}
+        ms["n_tracks_ref_ok"] = int(jit["ref_ok"].sum()) if len(jit) else 0
 
         edges = trk_t.implied_edges(ta, order, acfg["edge_max_gap"])
         geo = metrics.edge_geometry(edges, sessions, registration)
         io.write_csv_new(geo, os.path.join(out, f"edge_geometry_{name}.csv"))
+        spread = metrics.pair_spread(geo, ta, cfg["um_per_pixel"])
+        io.write_csv_new(spread, os.path.join(out, f"spread_{name}.csv"))
+        if len(spread):
+            ms["track_edge_dist_med_um"] = describe(spread["edge_dist_med_um"])
+            ms["frac_tracks_edge_over_5um"] = float((spread["edge_dist_max_um"] > 5).mean())
         if len(geo):
             ms["edges"] = dict(
                 n=len(edges), n_with_registration=len(geo), iou=describe(geo["geo_iou"]),
@@ -122,6 +132,14 @@ def main():
                 ms["chance_fdr_failed_registration"] = float(
                     pairs.loc[~pairs["reg_pass"], "n_null"].sum() / max(pairs.loc[~pairs["reg_pass"], "n_matched"].sum(), 1))
                 ms["n_rescue"] = int(pairs["n_rescue"].sum())
+                sweep = sorted(c[len("n_matched_iou"):] for c in pairs.columns if c.startswith("n_matched_iou"))
+                if sweep:
+                    ok = pairs[pairs["reg_pass"]]
+                    ms["chance_by_iou_threshold"] = [
+                        dict(min_iou=int(k) / 100, n_matched=int(ok[f"n_matched_iou{k}"].sum()),
+                             n_chance=float(ok[f"n_null_iou{k}"].sum()),
+                             fdr=float(ok[f"n_null_iou{k}"].sum() / max(ok[f"n_matched_iou{k}"].sum(), 1)))
+                        for k in sweep]
             ep = os.path.join(d, f"edges_{name}.csv")
             if os.path.exists(ep):
                 direct = pd.read_csv(ep)
@@ -145,7 +163,10 @@ def main():
             f"{100 * ms['frac_cells_in_multi_tracks']:.0f}% of cells in multi-session tracks; "
             f"survival d=1 {ms.get('survival_by_delta', {}).get(1, np.nan):.2f}; "
             f"edge IoU median {ms.get('edges', {}).get('iou', {}).get('median', np.nan):.2f}; "
+            f"tracks with a link > 5 um {100 * ms.get('frac_tracks_edge_over_5um', np.nan):.0f}%; "
             f"FDR by gap {ms.get('chance_fdr_by_gap', '-')}")
+        for r in ms.get("chance_by_iou_threshold", []):
+            log(f"    min IoU {r['min_iou']:.1f}: {r['n_matched']} matched, {r['n_chance']:.0f} chance, FDR {r['fdr']:.1%}")
 
     # Method agreement
     names = list(acc_tracks)
