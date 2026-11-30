@@ -149,8 +149,9 @@ def test_pipeline_end_to_end():
         out = run("check_inputs.py", cp)
         assert "0 with problems" in out, out
         run("match_baseline.py", cp)
-        mdir = os.path.join(cfg["output_root"], MOUSE, PLANE, "baseline-v01")
-        tr = pd.read_csv(os.path.join(mdir, "tracks_baseline-v01.csv"))
+        bm = "baseline-" + cfg["baseline"]["version"]
+        mdir = os.path.join(cfg["output_root"], MOUSE, PLANE, bm)
+        tr = pd.read_csv(os.path.join(mdir, f"tracks_{bm}.csv"))
         assert tr.groupby("track_id")["pid"].nunique().max() == 4
         # never overwrite
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "match_baseline.py"), "--mouse", MOUSE, "--plane",
@@ -161,12 +162,12 @@ def test_pipeline_end_to_end():
         adir = sorted(os.listdir(os.path.join(cfg["output_root"], MOUSE, PLANE, "audit")))[-1]
         adir = os.path.join(cfg["output_root"], MOUSE, PLANE, "audit", adir)
         summ = json.load(open(os.path.join(adir, "summary.json")))
-        assert set(summ["per_method"]) == {"baseline-v01", "roicat-v01"}
+        assert set(summ["per_method"]) == {bm, "roicat-v01"}
         assert summ["agreement"]["edge_jaccard"] > 0.8, summ["agreement"]
-        b = summ["per_method"]["baseline-v01"]
+        b = summ["per_method"][bm]
         assert b["transitivity"]["frac_inconsistent"] < 0.05
         assert max(b["chance_fdr_by_gap"].values()) < 0.05
         run("audit_plots.py", cp)
-        for f in ["overview.png", "session_matrix.png", "filmstrip_baseline-v01_random.png",
+        for f in ["overview.png", "session_matrix.png", f"filmstrip_{bm}_random.png",
                   "filmstrip_roicat-v01_worst.png", "overview.svg"]:
             assert os.path.exists(os.path.join(adir, f)), f

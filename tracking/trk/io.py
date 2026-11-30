@@ -110,8 +110,48 @@ class Session:
         return day_number(self.session)
 
 
-def load_session(p, table, thr, keep_traces=False):
-    plane = cio.load_plane(p["dir"])
+def load_plane_light(fold):
+    """Footprints, quality metrics and mean image only (no traces): fast enough
+    to load many sessions in the GUI. Traces: read_trace()."""
+    import h5py
+    meta = cio.plane_from_dir(fold)
+    with h5py.File(os.path.join(fold, cio.HDF5_NAME), "r") as h5:
+        est = h5["estimates"]
+        A = cio._sparse(est["A"])
+        dims = tuple(int(d) for d in est["dims"][()])
+        idx = np.asarray(est["idx_components"][()], dtype=int)
+        K = A.shape[1]
+        snr = cio._quality_metric(est, fold, "SNR_comp", "snr", K)
+        rval = cio._quality_metric(est, fold, "r_values", "rval", K)
+        fs = cio._frame_rate(h5, fold)
+    order = cio._footprint_order(A, dims, idx, fold)
+    z = np.zeros((K, 1))
+    plane = cio.Plane(fold=fold, A=A, dims=dims, order=order, idx=idx, C=z, YrA=z, F_dff=None, b=None, f=None,
+                      snr=snr, rval=rval, noise=np.full(K, np.nan), fs=fs, mean_img=None,
+                      **{k: meta[k] for k in ("pid", "session", "mouse", "plane")})
+    plane.mean_img = cio._mean_image(plane)
+    return plane
+
+
+def read_trace(fold, roi):
+    """(dF/F or C trace of one component, frame rate)."""
+    import h5py
+    with h5py.File(os.path.join(fold, cio.HDF5_NAME), "r") as h5:
+        est = h5["estimates"]
+        C = est["C"]
+        F = est.get("F_dff")
+        if isinstance(F, h5py.Dataset) and F.shape == C.shape:
+            y = np.asarray(F[roi], float)
+        else:
+            y = np.asarray(C[roi], float)
+            base = np.percentile(y, 8)
+            y = (y - base) / max(abs(base), 1e-9) if base != 0 else y
+        fs = cio._frame_rate(h5, fold)
+    return y, fs or 1.0
+
+
+def load_session(p, table, thr, keep_traces=False, light=False):
+    plane = load_plane_light(p["dir"]) if light else cio.load_plane(p["dir"])
     geom = footprint_geometry(plane, thr)
     lab, path = seg_labels(p, table, plane.K, plane.idx)
     s = Session(pid=p["pid"], session=p["session"], fold=p["dir"], dims=tuple(plane.dims), label=lab,
@@ -122,14 +162,14 @@ def load_session(p, table, thr, keep_traces=False):
     return s
 
 
-def load_sessions(cfg, mouse, plane, sessions=None, log=print, keep_traces=False):
+def load_sessions(cfg, mouse, plane, sessions=None, log=print, keep_traces=False, light=False):
     table, _ = label_table(cfg)
     out = []
     for p in plane_dirs(cfg, mouse, plane):
         if sessions and p["session"] not in sessions and session_date(p["session"]) not in sessions:
             continue
         try:
-            s = load_session(p, table, cfg["mask_threshold"], keep_traces)
+            s = load_session(p, table, cfg["mask_threshold"], keep_traces, light)
         except Exception as e:  # one broken plane must not stop the group
             log(f"  {p['pid']}: could not load ({e})")
             continue

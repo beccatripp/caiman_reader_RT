@@ -6,7 +6,7 @@ It uses two passes:
 1. **Pass 1** is automatic rough tracking. Two methods are compared:
    - **ROICaT**, run from `OLL_Processing/oll_roicat.py`.
    - An in-house **baseline**: the classifier's stage-1 registration, plus footprint IoU, plus Hungarian matching.
-2. **Pass 2** is a pair classifier trained on manual corrections. Both the correction GUI and pass 2 are still to come.
+2. **Pass 2** is a pair classifier trained on manual corrections from the correction GUI (`track_reader.py`). Pass 2 is still to come.
 
 Model outputs are never edited. Corrections from the GUI will be saved as indexed `_useredits-vNN` files, the same way as the segmentation labels.
 
@@ -100,6 +100,66 @@ For each registered session pair A → B (gap ≤ 3 sessions):
 | Method agreement | Edge Jaccard, partition ARI, and a list of disagreements for review. |
 | Segmentation context | Tracks that include non-accepted ROIs. |
 | Precision / recall | Against the GUI's pair labels, once any exist. |
+
+## Correction GUI (track_reader.py)
+Run it in an OnDemand Desktop session, using `caiman_classifier_env`. `caiman_reader_env` won't work because it lacks pandas.
+```bash
+conda activate caiman_classifier_env
+cd /oscar/home/rtripp/data/rtripp/caiman_reader_RT
+python tracking/track_reader.py --mouse RB06 --plane plane0 --method baseline-v03
+python tracking/track_reader.py --mouse RB06 --plane plane0 --method baseline-v03 --sessions 26-03-10 26-03-11 26-03-12
+```
+
+**Panels.** 2–3 sessions are shown side by side, in the pixel grid of panel 1.
+- Panels 2 and 3 are aligned to panel 1 through the pairwise registrations, chained across sessions if needed. Each panel title shows the chain used.
+- A title turns red if a step in the chain failed Gate 1.
+- The single-reference registration is not used.
+
+**Outlines:**
+- Each track has its own colour.
+- Accepted ROIs that aren't tracked across the shown sessions are grey.
+- Non-accepted ROIs are dashed (toggle with the "non-accepted ROIs" checkbox).
+
+**Mouse:**
+- Left click selects an ROI. Its track members turn white and the ROI itself yellow.
+- Right click selects a second ROI, shown in cyan.
+
+**Keys:**
+| Key | Action |
+|---|---|
+| `m` | merge |
+| `d` | detach |
+| `n` | no match |
+| `c` | confirm |
+| `f` | flag |
+| `u` | undo |
+| `z` | zoom to the selection |
+| space / backspace | next / previous item in the review queue |
+| ← / → | move all panels one session |
+| Ctrl+S | save |
+
+**Review queue.** These lists come from the newest audit and the method's files:
+- weakest links;
+- longest links;
+- links where another ROI overlaps more;
+- links only this method makes, or only the other method makes;
+- unmatched cells lying over a rejected ROI;
+- random tracks.
+
+**Evidence panel.** For each other panel, it lists the ROIs within 10 px of the selected ROI once carried over, with:
+- IoU, cosine of the footprint weights and distance;
+- for the baseline: the neighbour-displacement residual, mutual nearest and margin;
+- for ROICaT: its similarities.
+
+Below that are a crop strip of the whole track and the dF/F traces. The traces are for viewing only and are never used as a score.
+
+**Error types.** Each action records an error type and a note, so the kinds of errors can be counted: `wrong_neighbour`, `missed_link`, `split_roi`, `merged_roi`, `registration`, `not_a_cell`, `z_shift`, `activity_only`, `other`.
+
+**Files.** The model files are never written. Each GUI session saves its own new version:
+- `tracks_<method>_useredits[-vNN].csv`: a full track table.
+- `pairlabels_<method>_useredits[-vNN].csv`: every decision so far, cumulative.
+
+The starting point is `--edits latest` (the default), `model`, or a version number. Each save also appends a row to `CellTracking_002/tracking_review_log.csv`. The audit scores each method against all `pairlabels_*` files.
 
 ## Tests
 ```bash

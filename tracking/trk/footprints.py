@@ -63,6 +63,23 @@ def overlap(Ma_b, Ma_w, Mb_b, Mb_w):
     return iou, dice, cos
 
 
+def contour(sess, roi):
+    """Outline of a thresholded footprint as (N, 2) (row, col) points in the
+    session's own grid (longest closed line), or an empty array."""
+    import contourpy
+    r, c, _ = sess.pix[roi]
+    if len(r) == 0:
+        return np.zeros((0, 2))
+    r0, c0 = r.min() - 1, c.min() - 1
+    m = np.zeros((r.max() - r0 + 2, c.max() - c0 + 2))
+    m[r - r0, c - c0] = 1.0
+    lines = contourpy.contour_generator(z=m).lines(0.5)
+    if not lines:
+        return np.zeros((0, 2))
+    xy = max(lines, key=len)                    # contourpy gives (x=col, y=row)
+    return np.stack([xy[:, 1] + r0, xy[:, 0] + c0], axis=1)
+
+
 def ref_centroids(sess, transform):
     """Session centroids in reference space (transform pulls ref -> session)."""
     if transform is None:
