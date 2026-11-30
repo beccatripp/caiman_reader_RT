@@ -60,7 +60,10 @@ def newest_dir(base):
 def method_dirs(cfg, mouse, plane, names=None):
     """{method name: folder}. Default: the newest baseline-* and roicat-* folders."""
     root = os.path.join(cfg["output_root"], mouse, plane)
-    found = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))) if os.path.isdir(root) else []
+    # only finished runs: run.json is written last, after the track table
+    found = sorted(d for d in os.listdir(root)
+                   if os.path.exists(os.path.join(root, d, "run.json"))
+                   and os.path.exists(os.path.join(root, d, f"tracks_{d}.csv"))) if os.path.isdir(root) else []
     if names:
         miss = [n for n in names if n not in found]
         if miss:
